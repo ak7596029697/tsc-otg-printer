@@ -40,7 +40,7 @@
             android:id="@+id/btnSelectPdf"
             android:layout_width="match_parent"
             android:layout_height="50dp"
-            android:text="Select Shipping PDF"
+            android:text="Select Shipping PDF / Image"
             android:textSize="15sp"
             android:textAllCaps="false"
             android:layout_marginBottom="8dp" />
@@ -49,7 +49,7 @@
             android:id="@+id/tvFileInfo"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="No PDF file selected"
+            android:text="No PDF or Image file selected"
             android:textSize="13sp"
             android:textColor="#334155"
             android:layout_marginBottom="12dp" />
@@ -177,6 +177,27 @@
                 android:textSize="11sp"
                 android:textAllCaps="false" />
         </LinearLayout>
+
+        <!-- ইমেজ লেবেলের জন্য ম্যানুয়াল SQID / SKU ইনপুট বক্স -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Manual SQID / SKU (For Image Labels - Optional):"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#475569"
+            android:layout_marginBottom="4dp" />
+
+        <EditText
+            android:id="@+id/etCustomSqid"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:background="#FFFFFF"
+            android:hint="e.g. (BNET-L-P-P) (Qty: 1)"
+            android:padding="10dp"
+            android:textSize="14sp"
+            android:singleLine="true"
+            android:layout_marginBottom="12dp" />
 
         <TextView
             android:layout_width="match_parent"
