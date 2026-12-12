@@ -322,7 +322,7 @@ public class MainActivity extends Activity {
             }
 
             if (renderedBmp != null) {
-                // ম্যানুয়াল SQID থাকলে লেবেলের ITEM TYPE ঘরের নিচের ফাঁকা অংশে বসানো
+                // ম্যানুয়াল SQID থাকলে টেবিলের ঠিক নিচের ফাঁকা অংশে বসানো
                 String customSqid = (etCustomSqid != null) ? etCustomSqid.getText().toString().trim() : "";
                 if (!customSqid.isEmpty()) {
                     applyCustomSqidOverlay(renderedBmp, customSqid);
@@ -346,7 +346,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    // লেবেলের ITEM TYPE কলামে NETTING COVER-এর নিচের ফাঁকা অংশে PDF-এর মতো স্পষ্ট করে SQID / SKU বসানোর মেথড
+    // টেবিলের ঠিক নিচের সাদা ফাঁকা জায়গায় (SELLER কলামের নিচ বরাবর) বড় ও স্পষ্ট করে SQID / SKU বসানোর মেথড
     private void applyCustomSqidOverlay(Bitmap labelBmp, String sqidText) {
         if (labelBmp == null || sqidText == null || sqidText.isEmpty()) return;
         Canvas canvas = new Canvas(labelBmp);
@@ -357,39 +357,20 @@ public class MainActivity extends Activity {
         paint.setColor(Color.BLACK);
         paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
-        // PDF-এর মতো দুই লাইনে ভাগ করা (যেমন: "(BNET-L-P-P)" এবং "(Qty: 1)") যাতে ফন্ট বড় ও স্পষ্ট হয়
-        String line1 = sqidText;
-        String line2 = "";
-        int qtyIdx = sqidText.indexOf("(Qty");
-        if (qtyIdx > 0) {
-            line1 = sqidText.substring(0, qtyIdx).trim();
-            line2 = sqidText.substring(qtyIdx).trim();
-        } else if (sqidText.contains(" ") && sqidText.length() > 14) {
-            int spaceIdx = sqidText.lastIndexOf(" ");
-            line1 = sqidText.substring(0, spaceIdx).trim();
-            line2 = sqidText.substring(spaceIdx + 1).trim();
-        }
-
-        // ঘরের ভেতরে বড় ও মোটা ফন্ট সাইজ নির্ধারণ
-        float maxBoxWidth = w * 0.235f;
-        float textSize = w * 0.032f;
+        // প্রশস্ত ফাঁকা জায়গা থাকায় এক লাইনেই বড় ও স্পষ্ট ফন্ট সাইজ দেওয়া সম্ভব
+        float maxBoxWidth = w * 0.82f;
+        float textSize = w * 0.030f;
         paint.setTextSize(textSize);
 
-        String longestLine = (line1.length() >= line2.length()) ? line1 : line2;
-        while (paint.measureText(longestLine) > maxBoxWidth && textSize > 7f) {
+        while (paint.measureText(sqidText) > maxBoxWidth && textSize > 8f) {
             textSize -= 0.5f;
             paint.setTextSize(textSize);
         }
 
-        // ITEM TYPE কলামের বাম প্রান্ত (৭২.৮%) এবং NETTING COVER-এর নিচের ফাঁকা অংশ (৭৩.২%)
-        float posX = w * 0.728f;
-        float posY1 = h * 0.732f;
-        canvas.drawText(line1, posX, posY1, paint);
-
-        if (!line2.isEmpty()) {
-            float posY2 = posY1 + (textSize * 1.22f);
-            canvas.drawText(line2, posX, posY2, paint);
-        }
+        // বামদিক থেকে ১২% (SELLER কলামের নিচে) এবং ওপর থেকে ৭৭.২% (টেবিলের নিচের ফাঁকা অংশে)
+        float posX = w * 0.120f;
+        float posY = h * 0.772f;
+        canvas.drawText(sqidText, posX, posY, paint);
     }
 
     // ইমেজ ফাইল লোড করে ল্যান্ডস্কেপ হলে অটোমেটিক ৯০ ডিগ্রি ঘুরিয়ে খাড়া করার মেথড
