@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
@@ -27,6 +28,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -39,6 +42,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -50,12 +54,13 @@ public class MainActivity extends Activity {
     private static final String KEY_PAPER_INDEX = "saved_paper_index";
 
     private TextView tvFileInfo, tvProgress, tvPageIndicator, tvCurrentPaperSize, tvZoomLevel;
-    private EditText etPageRange;
+    private EditText etPageRange, etCustomSqid;
     private ImageView ivPreview;
     private Spinner spPaperSize;
     private SeekBar sbZoom;
     private Button btnSelectPdf, btnPrint, btnPrevPage, btnNextPage, btnResetZoom;
     private Uri pdfUri;
+    private boolean isImageFile = false; // সিলেক্ট করা ফাইলটি ইমেজ কি না তা বোঝার জন্য
     private UsbManager usbManager;
     private UsbDevice targetDevice;
     private SharedPreferences sharedPreferences;
@@ -104,6 +109,7 @@ public class MainActivity extends Activity {
         tvCurrentPaperSize = findViewById(R.id.tvCurrentPaperSize);
         tvZoomLevel = findViewById(R.id.tvZoomLevel);
         etPageRange = findViewById(R.id.etPageRange);
+        etCustomSqid = findViewById(R.id.etCustomSqid);
         ivPreview = findViewById(R.id.ivPreview);
         spPaperSize = findViewById(R.id.spPaperSize);
         sbZoom = findViewById(R.id.sbZoom);
@@ -176,13 +182,34 @@ public class MainActivity extends Activity {
             });
         }
 
+        // SQID / SKU টাইপ করার সাথে সাথে প্রিভিউ আপডেট হওয়া
+        if (etCustomSqid != null) {
+            etCustomSqid.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (pdfUri != null && totalPdfPages > 0) {
+                        renderPreviewPage(currentPreviewPage);
+                    }
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {}
+            });
+        }
+
         usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
 
+        // PDF এবং Image (JPG, PNG, WEBP) উভয় ফাইল সিলেক্ট করার ব্যবস্থা
         btnSelectPdf.setOnClickListener(v -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/pdf");
+                intent.setType("*/*");
+                String[] mimeTypes = {"application/pdf", "image/*"};
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivityForResult(intent, PICK_PDF_FILE);
             } catch (Exception e) {
@@ -230,48 +257,76 @@ public class MainActivity extends Activity {
                     getContentResolver().takePersistableUriPermission(pdfUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception ignored) {}
 
-                try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(pdfUri, "r")) {
-                    if (pfd != null) {
-                        PdfRenderer renderer = new PdfRenderer(pfd);
-                        totalPdfPages = renderer.getPageCount();
-                        renderer.close();
+                String mimeType = getContentResolver().getType(pdfUri);
+                isImageFile = (mimeType != null && mimeType.startsWith("image/"));
 
-                        currentPreviewPage = 0;
-                        renderPreviewPage(currentPreviewPage);
+                if (isImageFile) {
+                    // ইমেজ ফাইল লোড হলে
+                    totalPdfPages = 1;
+                    currentPreviewPage = 0;
+                    renderPreviewPage(0);
+                    tvFileInfo.setText("Image Label Loaded! (1 Page)");
+                    btnPrint.setEnabled(true);
+                } else {
+                    // পিডিএফ ফাইল লোড হলে
+                    try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(pdfUri, "r")) {
+                        if (pfd != null) {
+                            PdfRenderer renderer = new PdfRenderer(pfd);
+                            totalPdfPages = renderer.getPageCount();
+                            renderer.close();
 
-                        tvFileInfo.setText("PDF Loaded! Total Pages: " + totalPdfPages);
-                        btnPrint.setEnabled(true);
+                            currentPreviewPage = 0;
+                            renderPreviewPage(currentPreviewPage);
+
+                            tvFileInfo.setText("PDF Loaded! Total Pages: " + totalPdfPages);
+                            btnPrint.setEnabled(true);
+                        }
+                    } catch (Exception e) {
+                        tvFileInfo.setText("File issue: " + e.getMessage());
                     }
-                } catch (Exception e) {
-                    tvFileInfo.setText("PDF issue: " + e.getMessage());
                 }
             }
         }
     }
 
-    // প্রিভিউতেও সঠিক অনুপাতে ঘোরানো ছবি দেখানো
+    // প্রিভিউতেও সঠিক অনুপাতে ঘোরানো ও জুম করা ছবি দেখানো (PDF এবং Image উভয়ের জন্য)
     private void renderPreviewPage(int pageIndex) {
         if (pdfUri == null || totalPdfPages == 0) return;
-        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(pdfUri, "r")) {
-            if (pfd != null) {
-                PdfRenderer renderer = new PdfRenderer(pfd);
-                PdfRenderer.Page page = renderer.openPage(pageIndex);
+        try {
+            int selectedIndex = spPaperSize.getSelectedItemPosition();
+            int widthMm = paperDimensionsMm[selectedIndex][0];
+            int heightMm = paperDimensionsMm[selectedIndex][1];
 
-                int selectedIndex = spPaperSize.getSelectedItemPosition();
-                int widthMm = paperDimensionsMm[selectedIndex][0];
-                int heightMm = paperDimensionsMm[selectedIndex][1];
+            // প্রিভিউ স্কেলিং ও জুম
+            int previewW = (widthMm * 4);
+            int previewH = (heightMm * 4);
 
-                // প্রিভিউ স্কেলিং ও জুম
-                int previewW = (widthMm * 4);
-                int previewH = (heightMm * 4);
+            float scaleFactor = currentZoomPercent / 100.0f;
+            int scaledW = Math.max(20, (int) (previewW * scaleFactor));
+            int scaledH = Math.max(20, (int) (previewH * scaleFactor));
 
-                float scaleFactor = currentZoomPercent / 100.0f;
-                int scaledW = Math.max(20, (int) (previewW * scaleFactor));
-                int scaledH = Math.max(20, (int) (previewH * scaleFactor));
+            Bitmap renderedBmp = null;
 
-                Bitmap renderedBmp = renderPageAutoRotated(page, scaledW, scaledH);
-                page.close();
-                renderer.close();
+            if (isImageFile) {
+                renderedBmp = renderImageAutoRotated(pdfUri, scaledW, scaledH);
+            } else {
+                try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(pdfUri, "r")) {
+                    if (pfd != null) {
+                        PdfRenderer renderer = new PdfRenderer(pfd);
+                        PdfRenderer.Page page = renderer.openPage(pageIndex);
+                        renderedBmp = renderPageAutoRotated(page, scaledW, scaledH);
+                        page.close();
+                        renderer.close();
+                    }
+                }
+            }
+
+            if (renderedBmp != null) {
+                // ম্যানুয়াল SQID থাকলে লেবেলের ITEM TYPE ঘরের ভেতরে বসানো
+                String customSqid = (etCustomSqid != null) ? etCustomSqid.getText().toString().trim() : "";
+                if (!customSqid.isEmpty()) {
+                    applyCustomSqidOverlay(renderedBmp, customSqid);
+                }
 
                 Bitmap previewCanvasBmp = Bitmap.createBitmap(previewW, previewH, Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(previewCanvasBmp);
@@ -289,6 +344,62 @@ public class MainActivity extends Activity {
                 btnNextPage.setEnabled(pageIndex < totalPdfPages - 1);
             }
         } catch (Exception ignored) {}
+    }
+
+    // লেবেলের ITEM TYPE কলামে NETTING COVER-এর নিচে ম্যানুয়াল SQID / SKU বসানোর মেথড
+    private void applyCustomSqidOverlay(Bitmap labelBmp, String sqidText) {
+        if (labelBmp == null || sqidText == null || sqidText.isEmpty()) return;
+        Canvas canvas = new Canvas(labelBmp);
+        int w = labelBmp.getWidth();
+        int h = labelBmp.getHeight();
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+
+        // লেবেলের সাইজ অনুযায়ী ফন্ট সাইজ ঠিক রাখা
+        float textSize = w * 0.023f;
+        paint.setTextSize(textSize);
+
+        // ITEM TYPE কলামের বাম প্রান্ত (৭৩.২%) এবং NETTING COVER-এর ঠিক নিচে (৬৮.৮%)
+        float maxBoxWidth = w * 0.225f;
+        while (paint.measureText(sqidText) > maxBoxWidth && textSize > 6f) {
+            textSize -= 0.5f;
+            paint.setTextSize(textSize);
+        }
+
+        float posX = w * 0.732f;
+        float posY = h * 0.688f;
+        canvas.drawText(sqidText, posX, posY, paint);
+    }
+
+    // ইমেজ ফাইল লোড করে ল্যান্ডস্কেপ হলে অটোমেটিক ৯০ ডিগ্রি ঘুরিয়ে খাড়া করার মেথড
+    private Bitmap renderImageAutoRotated(Uri imageUri, int targetW, int targetH) {
+        try (InputStream is = getContentResolver().openInputStream(imageUri)) {
+            if (is == null) return null;
+            Bitmap rawBmp = BitmapFactory.decodeStream(is);
+            if (rawBmp == null) return null;
+
+            int iw = rawBmp.getWidth();
+            int ih = rawBmp.getHeight();
+            boolean isLandscape = iw > ih;
+
+            Bitmap orientedBmp = rawBmp;
+            if (isLandscape) {
+                Matrix matrix = new Matrix();
+                matrix.postRotate(90);
+                orientedBmp = Bitmap.createBitmap(rawBmp, 0, 0, iw, ih, matrix, true);
+                rawBmp.recycle();
+            }
+
+            Bitmap scaledBmp = Bitmap.createScaledBitmap(orientedBmp, targetW, targetH, true);
+            if (scaledBmp != orientedBmp) {
+                orientedBmp.recycle();
+            }
+            return scaledBmp;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // পেজ যদি ল্যান্ডস্কেপ (Meesho) হয় তবে অটোমেটিক ৯০ ডিগ্রি ঘুরিয়ে নিখুঁত খাড়া করার মেথড
@@ -319,7 +430,7 @@ public class MainActivity extends Activity {
     private void checkUsbAndPrint() {
         try {
             if (pdfUri == null) {
-                showToast("Select a PDF first!");
+                showToast("Select a PDF or Image first!");
                 return;
             }
 
@@ -394,6 +505,7 @@ public class MainActivity extends Activity {
         final int scaledWidth = Math.max(40, (int) (targetWidth * scaleFactor));
         final int scaledHeight = Math.max(40, (int) (targetHeight * scaleFactor));
 
+        final String customSqid = (etCustomSqid != null) ? etCustomSqid.getText().toString().trim() : "";
         final String sizeCmd = "SIZE " + widthMm + " mm, " + heightMm + " mm\n";
 
         new Thread(() -> {
@@ -402,11 +514,13 @@ public class MainActivity extends Activity {
             UsbDeviceConnection connection = null;
 
             try {
-                pfd = getContentResolver().openFileDescriptor(pdfUri, "r");
-                if (pfd == null) throw new Exception("Cannot access PDF descriptor");
-
-                renderer = new PdfRenderer(pfd);
-                int total = renderer.getPageCount();
+                int total = 1;
+                if (!isImageFile) {
+                    pfd = getContentResolver().openFileDescriptor(pdfUri, "r");
+                    if (pfd == null) throw new Exception("Cannot access PDF descriptor");
+                    renderer = new PdfRenderer(pfd);
+                    total = renderer.getPageCount();
+                }
 
                 List<Integer> pagesToPrint = parsePageSelection(etPageRange.getText().toString().trim(), total);
 
@@ -444,9 +558,20 @@ public class MainActivity extends Activity {
                     final int currPage = pageIdx + 1;
                     updateStatus("Sending page " + currPage + " (" + currentZoomPercent + "%)...");
 
-                    PdfRenderer.Page page = renderer.openPage(pageIdx);
-                    Bitmap labelBitmap = renderPageAutoRotated(page, scaledWidth, scaledHeight);
-                    page.close();
+                    Bitmap labelBitmap;
+                    if (isImageFile) {
+                        labelBitmap = renderImageAutoRotated(pdfUri, scaledWidth, scaledHeight);
+                        if (labelBitmap == null) throw new Exception("Cannot decode image file!");
+                    } else {
+                        PdfRenderer.Page page = renderer.openPage(pageIdx);
+                        labelBitmap = renderPageAutoRotated(page, scaledWidth, scaledHeight);
+                        page.close();
+                    }
+
+                    // ম্যানুয়াল SQID থাকলে প্রিন্ট বিটম্যাপের ওপর নিখুঁত পজিশনে বসানো
+                    if (!customSqid.isEmpty()) {
+                        applyCustomSqidOverlay(labelBitmap, customSqid);
+                    }
 
                     Bitmap printCanvas = Bitmap.createBitmap(targetWidth, finalCanvasHeight, Bitmap.Config.ARGB_8888);
                     Canvas canvas = new Canvas(printCanvas);
